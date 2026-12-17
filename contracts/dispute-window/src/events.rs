@@ -193,3 +193,176 @@ pub fn claim_ttl_extended(env: &Env, stream_id: u64, extended_to_ledgers: u32) {
     }
     .publish(env);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::testutils::Events as _;
+    use soroban_sdk::{vec, IntoVal, Symbol};
+
+    fn setup() -> (Env, Address) {
+        let env = Env::default();
+        let addr = Address::generate(&env);
+        (env, addr)
+    }
+
+    #[test]
+    fn test_event_topic_names_are_unique() {
+        for i in 0..EVENT_TOPIC_NAMES.len() {
+            for j in (i + 1)..EVENT_TOPIC_NAMES.len() {
+                assert_ne!(EVENT_TOPIC_NAMES[i], EVENT_TOPIC_NAMES[j]);
+            }
+        }
+    }
+
+    #[test]
+    fn test_window_opened_emits_event() {
+        let (env, admin) = setup();
+        window_opened(&env, &admin, 100, 200);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(
+            topics,
+            vec![&env, Symbol::new(&env, "window_opened").into_val(&env), admin.into_val(&env)]
+        );
+        assert_eq!(data, (100u64, 200u64).into_val(&env));
+    }
+
+    #[test]
+    fn test_window_opened_boundary_zero_and_max() {
+        let (env, admin) = setup();
+        window_opened(&env, &admin, 0, u64::MAX);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, _, data) = events.get(0).unwrap();
+        assert_eq!(data, (0u64, u64::MAX).into_val(&env));
+    }
+
+    #[test]
+    fn test_window_closed_emits_event() {
+        let (env, admin) = setup();
+        window_closed(&env, &admin, 500);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(
+            topics,
+            vec![&env, Symbol::new(&env, "window_closed").into_val(&env), admin.into_val(&env)]
+        );
+        assert_eq!(data, 500u64.into_val(&env));
+    }
+
+    #[test]
+    fn test_window_finalised_emits_event() {
+        let (env, arbiter) = setup();
+        window_finalised(&env, &arbiter, 900);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(
+            topics,
+            vec![&env, Symbol::new(&env, "window_finalised").into_val(&env), arbiter.into_val(&env)]
+        );
+        assert_eq!(data, 900u64.into_val(&env));
+    }
+
+    #[test]
+    fn test_claim_submitted_emits_event() {
+        let (env, claimant) = setup();
+        claim_submitted(&env, 42, &claimant, 1_000, 1234);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(
+            topics,
+            vec![
+                &env,
+                Symbol::new(&env, "claim_submitted").into_val(&env),
+                42u64.into_val(&env),
+                claimant.into_val(&env),
+            ]
+        );
+        assert_eq!(data, (1_000i128, 1234u64).into_val(&env));
+    }
+
+    #[test]
+    fn test_claim_submitted_zero_amount_and_stream() {
+        let (env, claimant) = setup();
+        claim_submitted(&env, 0, &claimant, 0, 0);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, _, data) = events.get(0).unwrap();
+        assert_eq!(data, (0i128, 0u64).into_val(&env));
+    }
+
+    #[test]
+    fn test_claim_settled_zero_amount_emits_nothing() {
+        let (env, claimant) = setup();
+        claim_settled(&env, 1, &claimant, 0);
+        assert_eq!(env.events().all().len(), 0);
+    }
+
+    #[test]
+    fn test_claim_settled_nonzero_emits_event() {
+        let (env, claimant) = setup();
+        claim_settled(&env, 7, &claimant, 250);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(
+            topics,
+            vec![
+                &env,
+                Symbol::new(&env, "claim_settled").into_val(&env),
+                7u64.into_val(&env),
+                claimant.into_val(&env),
+            ]
+        );
+        assert_eq!(data, 250i128.into_val(&env));
+    }
+
+    #[test]
+    fn test_claim_decided_emits_event_with_note() {
+        let (env, arbiter) = setup();
+        let note = String::from_str(&env, "approved");
+        claim_decided(&env, 3, &arbiter, ClaimStatus::Approved, 500, Some(note.clone()));
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(
+            topics,
+            vec![
+                &env,
+                Symbol::new(&env, "claim_decided").into_val(&env),
+                3u64.into_val(&env),
+                arbiter.into_val(&env),
+            ]
+        );
+        assert_eq!(data, (ClaimStatus::Approved, 500i128, Some(note)).into_val(&env));
+    }
+
+    #[test]
+    fn test_claim_decided_emits_event_without_note() {
+        let (env, arbiter) = setup();
+        claim_decided(&env, 4, &arbiter, ClaimStatus::Denied, 0, None);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, _, data) = events.get(0).unwrap();
+        assert_eq!(data, (ClaimStatus::Denied, 0i128, Option::<String>::None).into_val(&env));
+    }
+
+    #[test]
+    fn test_claim_ttl_extended_emits_event() {
+        let (env, _) = setup();
+        claim_ttl_extended(&env, 9, 1000);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(
+            topics,
+            vec![&env, Symbol::new(&env, "claim_ttl_extended").into_val(&env), 9u64.into_val(&env)]
+        );
+        assert_eq!(data, 1000u32.into_val(&env));
+    }
+}
